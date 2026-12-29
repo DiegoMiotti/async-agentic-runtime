@@ -40,12 +40,8 @@ class AsyncLLMManager:
         return tuple(cls._PROVIDERS.keys())
 
     @classmethod
-    def create_client(
-        cls,
-        provider: str | None = None,
-        **kwargs: Any,
-    ) -> BaseLLMClient:
-        """Instancia el cliente correspondiente leyendo `LLM_PROVIDER` desde `.env`."""
+    def resolve_provider(cls, provider: str | None = None) -> str:
+        """Carga `.env`, normaliza y valida el proveedor LLM (`openai` o `anthropic`)."""
         load_dotenv()
 
         raw_provider = provider if provider is not None else os.getenv("LLM_PROVIDER", "")
@@ -58,14 +54,24 @@ class AsyncLLMManager:
                 f"Configúralo en tu archivo .env con uno de los valores válidos: {valid}."
             )
 
-        client_cls = cls._PROVIDERS.get(normalized_provider)
-        if client_cls is None:
+        if normalized_provider not in cls._PROVIDERS:
             valid = ", ".join(f"'{name}'" for name in cls._PROVIDERS)
             raise ValueError(
                 f"Proveedor LLM no soportado: '{raw_provider}'. "
                 f"Opciones válidas: {valid}."
             )
 
+        return normalized_provider
+
+    @classmethod
+    def create_client(
+        cls,
+        provider: str | None = None,
+        **kwargs: Any,
+    ) -> BaseLLMClient:
+        """Instancia el cliente correspondiente leyendo `LLM_PROVIDER` desde `.env`."""
+        normalized_provider = cls.resolve_provider(provider)
+        client_cls = cls._PROVIDERS[normalized_provider]
         return client_cls(**kwargs)
 
     @_ClassOrInstanceMethod
