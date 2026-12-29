@@ -23,6 +23,7 @@ from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr, ValidationError
 
+from clients import openai_supports_custom_temperature
 from manager import AsyncLLMManager
 from schemas import ModelConfig, TechnicalEntityExtraction
 
@@ -199,16 +200,30 @@ def create_chat_model(
                 "Falta 'OPENAI_API_KEY'. Configúrala en tu archivo .env para usar OpenAI."
             )
         model_name = cfg.model or os.getenv("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
+        if openai_supports_custom_temperature(model_name):
+            logger.info(
+                "Configurando ChatOpenAI (modelo=%s, temperature=%s, max_completion_tokens=%d).",
+                model_name,
+                cfg.temperature,
+                cfg.max_tokens,
+            )
+            return ChatOpenAI(
+                api_key=SecretStr(api_key),
+                model=model_name,
+                temperature=cfg.temperature,
+                max_completion_tokens=cfg.max_tokens,
+                timeout=timeout,
+                max_retries=0,
+            )
         logger.info(
-            "Configurando ChatOpenAI (modelo=%s, temperature=%s, max_completion_tokens=%d).",
+            "Configurando ChatOpenAI (modelo=%s, max_completion_tokens=%d; temperature omitida por compatibilidad).",
             model_name,
-            cfg.temperature,
             cfg.max_tokens,
         )
+        # Modelos recientes de OpenAI (p. ej. gpt-6-luna) rechazan temperature != 1 (HTTP 400).
         return ChatOpenAI(
             api_key=SecretStr(api_key),
             model=model_name,
-            temperature=cfg.temperature,
             max_completion_tokens=cfg.max_tokens,
             timeout=timeout,
             max_retries=0,

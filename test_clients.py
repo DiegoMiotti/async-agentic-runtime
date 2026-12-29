@@ -16,7 +16,12 @@ import httpx2
 import openai
 from pydantic import ValidationError
 
-from clients import AnthropicClient, BaseLLMClient, OpenAIClient
+from clients import (
+    AnthropicClient,
+    BaseLLMClient,
+    OpenAIClient,
+    openai_supports_custom_temperature,
+)
 from manager import AsyncLLMManager
 from schemas import ChatMessage, ModelConfig
 
@@ -200,7 +205,6 @@ class TestOpenAIClient(unittest.IsolatedAsyncioTestCase):
         create_mock.assert_awaited_once_with(
             model="gpt-6-luna",
             messages=[{"role": "user", "content": "¿Qué es la entropía?"}],
-            temperature=0.3,
             max_completion_tokens=200,
             stream=False,
         )
@@ -219,6 +223,50 @@ class TestOpenAIClient(unittest.IsolatedAsyncioTestCase):
             collected.append(token)
 
         self.assertEqual("".join(collected), "La entropía.")
+        self.assertNotIn("temperature", create_mock.call_args.kwargs)
+
+    async def test_generate_and_stream_send_temperature_for_supported_models(self) -> None:
+        for fixed_model in ("gpt-6-luna", "gpt-5-mini", "o3-mini", "openai/gpt-6-luna"):
+            self.assertFalse(openai_supports_custom_temperature(fixed_model))
+        for custom_temp_model in ("gpt-4o-mini", "gpt-4.1-mini"):
+            self.assertTrue(openai_supports_custom_temperature(custom_temp_model))
+
+        client, create_mock = self._build_client_with_mock_sdk()
+        create_mock.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="OK"))]
+        )
+        res = await client.generate(
+            [ChatMessage(role="user", content="Hola")],
+            ModelConfig(model="gpt-4o-mini", temperature=0.3, max_tokens=150),
+        )
+        self.assertEqual(res, "OK")
+        create_mock.assert_awaited_once_with(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": "Hola"}],
+            temperature=0.3,
+            max_completion_tokens=150,
+            stream=False,
+        )
+
+        create_mock.reset_mock()
+        create_mock.return_value = _async_iter_from(
+            [SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="OK"))])]
+        )
+        tokens = [
+            tok
+            async for tok in client.stream(
+                [ChatMessage(role="user", content="Hola")],
+                ModelConfig(model="gpt-4o-mini", temperature=0.3, max_tokens=150),
+            )
+        ]
+        self.assertEqual("".join(tokens), "OK")
+        create_mock.assert_awaited_once_with(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": "Hola"}],
+            temperature=0.3,
+            max_completion_tokens=150,
+            stream=True,
+        )
 
     async def test_rate_limit_retries_and_recovers(self) -> None:
         client, create_mock = self._build_client_with_mock_sdk(max_retries=2)

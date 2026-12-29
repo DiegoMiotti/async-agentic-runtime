@@ -185,6 +185,31 @@ class TestChatModelFactory(unittest.TestCase):
         self.assertIs(model, mock_openai)
         kwargs = ctor_mock.call_args.kwargs
         self.assertEqual(kwargs["model"], "gpt-6-luna")
+        self.assertNotIn("temperature", kwargs)
+        self.assertEqual(kwargs["max_completion_tokens"], 800)
+        self.assertEqual(kwargs["max_retries"], 0)
+        self.assertEqual(kwargs["api_key"].get_secret_value(), "sk-test")
+
+    def test_creates_openai_model_with_temperature_for_supported_model(self) -> None:
+        mock_openai = MagicMock()
+        with (
+            patch("manager.load_dotenv"),
+            patch.dict(
+                os.environ,
+                {
+                    "LLM_PROVIDER": "openai",
+                    "OPENAI_API_KEY": "sk-test",
+                    "OPENAI_MODEL": "gpt-4o-mini",
+                },
+                clear=True,
+            ),
+            patch("chain.ChatOpenAI", return_value=mock_openai) as ctor_mock,
+        ):
+            model = create_chat_model(config=ModelConfig(temperature=0.2, max_tokens=800))
+
+        self.assertIs(model, mock_openai)
+        kwargs = ctor_mock.call_args.kwargs
+        self.assertEqual(kwargs["model"], "gpt-4o-mini")
         self.assertEqual(kwargs["temperature"], 0.2)
         self.assertEqual(kwargs["max_completion_tokens"], 800)
         self.assertEqual(kwargs["max_retries"], 0)
@@ -507,10 +532,11 @@ class TestExtractionPipeline(unittest.IsolatedAsyncioTestCase):
         openai_model = ChatOpenAI(
             api_key="sk-test",  # type: ignore[arg-type]
             model="gpt-6-luna",
-            temperature=0.0,
             max_completion_tokens=1024,
             max_retries=0,
         )
+        self.assertIsNone(openai_model.temperature)
+        self.assertNotIn("temperature", openai_model._default_params)
         anthropic_model = ChatAnthropic(
             api_key="sk-ant-test",  # type: ignore[arg-type]
             model_name="claude-haiku-5-5",

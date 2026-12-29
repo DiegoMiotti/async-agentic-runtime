@@ -27,6 +27,32 @@ _HTTP_ERRORS: tuple[type[BaseException], ...] = (
     OSError,
 )
 
+_OPENAI_FIXED_TEMPERATURE_PREFIXES: tuple[str, ...] = (
+    "gpt-6",
+    "gpt-5",
+    "o1",
+    "o3",
+    "o4",
+)
+
+
+def openai_supports_custom_temperature(model_name: str) -> bool:
+    """Indica si un modelo de OpenAI admite valores personalizados de `temperature`.
+
+    Modelos recientes/de razonamiento de OpenAI (como `gpt-6-luna`, `gpt-5*`,
+    `o1*`, `o3*`, `o4*`) solo aceptan el valor por defecto (1) y devuelven
+    HTTP 400 si se envía un `temperature` personalizado.
+    """
+    normalized = model_name.strip().lower()
+    if "/" in normalized:
+        normalized = normalized.rsplit("/", 1)[-1]
+    return not any(
+        normalized == prefix
+        or normalized.startswith(f"{prefix}-")
+        or normalized.startswith(f"{prefix}.")
+        for prefix in _OPENAI_FIXED_TEMPERATURE_PREFIXES
+    )
+
 
 def _classify_provider_error(
     exc: BaseException,
@@ -279,13 +305,21 @@ class OpenAIClient(BaseLLMClient):
         client = self.client
 
         async def _call() -> str:
-            response = await client.chat.completions.create(
-                model=target_model,
-                messages=payload_messages,
-                temperature=cfg.temperature,
-                max_completion_tokens=cfg.max_tokens,
-                stream=False,
-            )
+            if openai_supports_custom_temperature(target_model):
+                response = await client.chat.completions.create(
+                    model=target_model,
+                    messages=payload_messages,
+                    temperature=cfg.temperature,
+                    max_completion_tokens=cfg.max_tokens,
+                    stream=False,
+                )
+            else:
+                response = await client.chat.completions.create(
+                    model=target_model,
+                    messages=payload_messages,
+                    max_completion_tokens=cfg.max_tokens,
+                    stream=False,
+                )
             if not response.choices:
                 return ""
             return response.choices[0].message.content or ""
@@ -308,13 +342,21 @@ class OpenAIClient(BaseLLMClient):
         client = self.client
 
         async def _iter_tokens() -> AsyncIterator[str]:
-            stream_resp = await client.chat.completions.create(
-                model=target_model,
-                messages=payload_messages,
-                temperature=cfg.temperature,
-                max_completion_tokens=cfg.max_tokens,
-                stream=True,
-            )
+            if openai_supports_custom_temperature(target_model):
+                stream_resp = await client.chat.completions.create(
+                    model=target_model,
+                    messages=payload_messages,
+                    temperature=cfg.temperature,
+                    max_completion_tokens=cfg.max_tokens,
+                    stream=True,
+                )
+            else:
+                stream_resp = await client.chat.completions.create(
+                    model=target_model,
+                    messages=payload_messages,
+                    max_completion_tokens=cfg.max_tokens,
+                    stream=True,
+                )
             try:
                 async for chunk in stream_resp:
                     if not chunk.choices:
